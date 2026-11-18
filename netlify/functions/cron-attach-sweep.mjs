@@ -12,7 +12,8 @@
 //     different order's model left in the folder) → model files now attach only if the order's saved
 //     quote lists them; PDFs, drawings and PO documents always attach;
 //   • a file already on the row (same name) is never attached twice — the blob is just cleared.
-// Never loses a file: a blob is deleted only once it's confirmed on the SLS Jobs row (or already there).
+// Never loses a file: a blob is deleted only once it's confirmed on the SLS Jobs row (or, when the job
+// isn't in SLS Jobs, the Web Orders Log row) — or is already there.
 // Orders with no row yet (abandoned carts) are skipped cheaply. ?dry=1 on attach-sweep = report only.
 import { getStore } from "@netlify/blobs";
 
@@ -91,7 +92,10 @@ export async function sweep(opts = {}) {
     const u = orderNo.toUpperCase();
     const job = jobRows.find(r => r.text.includes(u));
     const lg  = logRows.find(r => r.text.includes(u));
-    if (!job) { skippedNoRow++; continue; }                  // not ordered (yet) — leave the files alone
+    // No row anywhere = never ordered (abandoned cart) — leave the files alone. A Web Orders Log row with no
+    // SLS Jobs row (job not entered yet, or already moved to the Complete sheet) still gets its documents:
+    // the log is where accounting invoices from.
+    if (!job && !lg) { skippedNoRow++; continue; }
 
     // Which model files really belong to this order: the ones its saved quote lists.
     let allowed = null;
@@ -106,8 +110,9 @@ export async function sweep(opts = {}) {
       } catch (e) {}
     }
 
-    const targets = [{ sheetId, rowId: job.id }];
-    if (lg) targets.push({ sheetId: LOG, rowId: lg.id });
+    const targets = [];
+    if (job) targets.push({ sheetId, rowId: job.id });
+    if (lg) targets.push({ sheetId: LOG, rowId: lg.id });   // targets[0] = the row a blob must reach before it's deleted
     const onRow = await Promise.all(targets.map(t => attachedNames(t.sheetId, t.rowId)));
     const rec = { order: orderNo, files: [] };
 
@@ -124,7 +129,7 @@ export async function sweep(opts = {}) {
         rec.files.push(fname + ": left alone (not a part of this order" + (allowed ? "" : " — no saved quote to confirm") + ")");
         continue;
       }
-      if (onRow[0].has(lower)) {                               // already on the SLS Jobs row
+      if (onRow[0].has(lower)) {                               // already on the primary row
         if (!opts.dry) { await store.delete(key).catch(() => {}); }
         cleared++; rec.files.push(fname + ": already attached — cleared"); continue;
       }
