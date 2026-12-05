@@ -242,6 +242,7 @@ export default async (req) => {
   f.append("metadata[material_cert]", body.matCert ? (certWaive ? "yes (fee waived)" : "yes") : "no");
   f.append("metadata[eng_hours]", String(engHours));
   f.append("metadata[tax_exempt]", taxExempt ? "yes" : "no");
+  if (body.medical && body.source === "internal") f.append("metadata[medical]", "yes");   // rep-only designation
   f.append("metadata[est_ship]", String(shipEstimate(parts, body.region, speed, body.zip)));  // logged to Est. Shipping by the webhook
   f.append("metadata[total_parts]", String(totalParts));
   f.append("metadata[total_vol]", String(totalVol));

@@ -212,6 +212,7 @@
         <div id="repLeadHint" style="font-size:11.5px;color:#5a6678;margin-top:4px;min-height:14px"></div></div>
       <div><label>Tax status</label><label class="repCheck"><input type="checkbox" id="taxExempt"> Tax exempt — no sales tax</label></div>
       <div><label>Material cert fee</label><label class="repCheck"><input type="checkbox" id="certWaive"> Waive $100 fee — cert still provided</label></div>
+      <div><label>Medical</label><label class="repCheck"><input type="checkbox" id="repMedical"> Medical order — flags SLS Jobs + floor documents</label></div>
       <div><label>Missing files</label><label class="repCheck"><input type="checkbox" id="fileOverride"> Order without files — files coming separately</label></div>
       <div><label>Material price check</label><div id="perCcReadout" style="padding:4px 0 0;color:#1b2a4a"><span style="font-size:24px;font-weight:800">$0.00 / cm³</span></div></div>
     </div>
@@ -1213,7 +1214,7 @@ function buildQuoteDoc(qn){
     <td style="padding:8px 6px;border-bottom:1px solid #eef2f8;text-align:right">${money(RULES.engRate)}</td>
     <td style="padding:8px 6px;border-bottom:1px solid #eef2f8;text-align:right">${money(t.eng)}</td>
     <td style="padding:8px 6px;border-bottom:1px solid #eef2f8;text-align:right;font-weight:700;color:#1e9e6a">${money(t.eng)}</td></tr>`:"";
-  const rows=engRow+parts.map((p,i)=>{const c=lineCalc(p);const ldf=lineFactor(c,t);const dpct=(c.fixed||c.manual)?0:Math.round((1-(c.net*ldf)/c.list)*100);const bd="border-bottom:1px solid #eef2f8";const bg=i%2?"background:#fafbfd;":"";const spec="SLS · Nylon 12 (PA12) · "+(p.dye?("Dyed "+COLORS[partColor(p)].label):"White (Natural)")+" · "+finishLabel(p)+(p.vs?(" (VS +"+money(vsAmount(p))+"/pc)"):"");return `<tr style="${bg}">
+  const rows=engRow+parts.map((p,i)=>{const c=lineCalc(p);const ldf=lineFactor(c,t);const dpct=(c.fixed||c.manual)?0:Math.round((1-(c.net*ldf)/c.list)*100);const bd="border-bottom:1px solid #eef2f8";const bg=i%2?"background:#fafbfd;":"";const spec="SLS · Nylon 12 (PA12) · "+(p.dye?("Dyed "+COLORS[partColor(p)].label):"White (Natural)")+" · "+finishLabel(p);return `<tr style="${bg}">
     <td style="padding:8px 6px;${bd}"><div style="display:flex;align-items:center;gap:8px">${p.thumb?`<img src="${p.thumb}" style="width:34px;height:34px;border:1px solid #e2e8f2;border-radius:5px;object-fit:contain">`:""}<span style="font-weight:600">${esc(p.name)}</span></div>${p.notes?`<div style="font-size:10.5px;color:#42506b;margin-top:4px;white-space:pre-wrap">📝 ${esc(p.notes)}</div>`:""}</td>
     <td style="padding:8px 6px;${bd};font-size:11px;color:#42506b">${spec}</td>
     <td style="padding:8px 6px;${bd};font-size:11px">${p.x}×${p.y}×${p.z} mm</td>
@@ -1359,6 +1360,31 @@ window.addEventListener("drop",e=>{e.preventDefault();const f=e.dataTransfer&&e.
 ["cName","cCo","cEmail","cPhone"].forEach(id=>document.getElementById(id).addEventListener("input",()=>{}));
 document.getElementById("sRegion").addEventListener("change",render);
 document.getElementById("sZip").addEventListener("input",render);
+/* ZIP → city + state autofill (Zippopotam.us — free, no key). Fills City/State only when they're empty or
+   still hold what this filled earlier, so it never overwrites what someone typed. US 5-digit ZIPs and
+   Canadian postal codes. If the lookup fails (offline, unknown ZIP) nothing happens — fields stay manual. */
+(function(){
+  const zipEl=document.getElementById("sZip"), cityEl=document.getElementById("sCity"), stEl=document.getElementById("sState");
+  if(!zipEl||!cityEl||!stEl) return;
+  const cache={}; const auto={city:"",state:""}; let last="";
+  const keyOf=raw=>{ raw=String(raw||"").trim();
+    if(/^\d{5}(-\d{4})?$/.test(raw)) return "us/"+raw.slice(0,5);
+    if(/^[A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d$/.test(raw)) return "ca/"+raw.slice(0,3).toUpperCase();
+    return null; };
+  async function lookup(){
+    const key=keyOf(zipEl.value); if(!key||key===last) return; last=key;
+    try{
+      if(!(key in cache)){ const r=await fetch("https://api.zippopotam.us/"+key); cache[key]=r.ok?await r.json():null; }
+      if(keyOf(zipEl.value)!==key) return;                     // ZIP changed while we were looking it up
+      const pl=cache[key]&&cache[key].places&&cache[key].places[0]; if(!pl) return;
+      const city=String(pl["place name"]||"").replace(/\s*\(.*\)\s*$/,""), st=pl["state abbreviation"]||pl.state||"";
+      if(city&&(!cityEl.value.trim()||cityEl.value===auto.city)){ cityEl.value=city; auto.city=city; }
+      if(st&&(!stEl.value.trim()||stEl.value===auto.state)){ stEl.value=st; auto.state=st; }
+      render();
+    }catch(e){ last=""; }
+  }
+  zipEl.addEventListener("input",lookup); zipEl.addEventListener("change",lookup);
+})();
 document.getElementById("sCarrier").addEventListener("change",render);
 document.getElementById("sAcct").addEventListener("input",render);
 document.getElementById("matCert").addEventListener("change",render);
@@ -1413,8 +1439,11 @@ function estDueDate(days){const r=new Date();let a=0;while(a<days){r.setDate(r.g
    traveler, packing slip and inventory list — so it can't be missed on the way to shipping (Robbie, Nov 2026).
    True whether the $100 fee is charged or waived by a rep (the cert is supplied either way). */
 function certRequired(){ const t=orderTotals(); return !!(t.matCert>0||t.matCertWaived); }
-function drawCertBanner(doc,x,y,w,text){
-  doc.setFillColor(242,106,33); doc.roundedRect(x,y,w,20,4,4,"F");
+/* Rep-only "Medical" designation: ticks SLS Jobs "Medical" + the Web Orders Log, and puts a MEDICAL banner
+   on the traveler and inventory list. Never on customer-facing documents (quote, packing slip). */
+function isMedical(){ return isInternalView() && !!(document.getElementById("repMedical")||{}).checked; }
+function drawCertBanner(doc,x,y,w,text,rgb){
+  rgb=rgb||[242,106,33]; doc.setFillColor(rgb[0],rgb[1],rgb[2]); doc.roundedRect(x,y,w,20,4,4,"F");
   doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(10.5);
   doc.text(text,x+w/2,y+13.5,{align:"center"});
   return y+20;
@@ -1430,7 +1459,7 @@ function buildTravelerPDF(orderNo,opts){
   const gen=new Date().toLocaleString("en-US",{year:"numeric",month:"2-digit",day:"2-digit",hour:"numeric",minute:"2-digit"});
   const type=opts.po?("Web order (PO "+opts.po+")"):"Web order (card)";
   const cust=[v("cName"),v("cCo")].filter(Boolean).join(" — ")||"—";
-  const notesTxt="Bead blast standard. "+(opts.po?("PO "+opts.po+" — verify credit & confirm price before production. "):"")+(v("cEmail")?("Contact: "+v("cEmail")+". "):"")+(parts.some(p=>p.dye)?"Dyed parts per Color column. ":"")+(parts.some(p=>p.vs)?"Vapor smoothing required. ":"")+(parts.some(p=>p.tumble)?"Tumble finish required. ":"")+(parts.some(p=>insertCount(p))?"Threaded inserts to be installed — see per-part count. ":"")+(parts.some(p=>tapCount(p))?"Tapped holes required — see per-part count. ":"")+(parts.some(p=>inspCount(p))?"Formal inspection required — critical points per part. ":"")+(certRequired()?("CoC REQUIRED — include with shipment"+(orderTotals().matCertWaived?" (fee waived)":"")+". "):"")+(orderNotesText().trim()?("Order note: "+orderNotesText()+". "):"");
+  const notesTxt=(isMedical()?"MEDICAL ORDER. ":"")+"Bead blast standard. "+(opts.po?("PO "+opts.po+" — verify credit & confirm price before production. "):"")+(v("cEmail")?("Contact: "+v("cEmail")+". "):"")+(parts.some(p=>p.dye)?"Dyed parts per Color column. ":"")+(parts.some(p=>p.vs)?"Vapor smoothing required. ":"")+(parts.some(p=>p.tumble)?"Tumble finish required. ":"")+(parts.some(p=>insertCount(p))?"Threaded inserts to be installed — see per-part count. ":"")+(parts.some(p=>tapCount(p))?"Tapped holes required — see per-part count. ":"")+(parts.some(p=>inspCount(p))?"Formal inspection required — critical points per part. ":"")+(certRequired()?("CoC REQUIRED — include with shipment"+(orderTotals().matCertWaived?" (fee waived)":"")+". "):"")+(orderNotesText().trim()?("Order note: "+orderNotesText()+". "):"");
   const base={theme:"grid",styles:{fontSize:9.5,cellPadding:5,halign:"center",textColor:INK,lineColor:[210,216,226]},headStyles:{fillColor:NAVY,textColor:[255,255,255],fontStyle:"bold",halign:"center"},margin:{left:M,right:M},tableWidth:CW};
   parts.forEach((p,idx)=>{
     if(idx>0)doc.addPage();
@@ -1443,9 +1472,10 @@ function buildTravelerPDF(orderNo,opts){
     y+=22;doc.setFont("helvetica","bold");doc.setFontSize(17);doc.setTextColor(INK[0],INK[1],INK[2]);
     doc.text(orderNo,M,y);
     if(opts.po){doc.setFontSize(11);doc.setTextColor(ORANGE[0],ORANGE[1],ORANGE[2]);doc.text("PO "+opts.po,W-M,y,{align:"right"});}
-    const cert=certRequired();
-    if(cert){ y=drawCertBanner(doc,M,y+8,CW,"CoC REQUIRED — include certificate of conformance with shipment"); }
-    y+=14;const imgW=cert?118:132,imgH=imgW,ix=(W-imgW)/2;
+    const cert=certRequired(), med=isMedical();
+    if(med){ y=drawCertBanner(doc,M,y+8,CW,"MEDICAL ORDER",[178,34,52]); }
+    if(cert){ y=drawCertBanner(doc,M,y+(med?4:8),CW,"CoC REQUIRED — include certificate of conformance with shipment"); }
+    y+=14;const imgW=132-(cert?14:0)-(med?14:0),imgH=imgW,ix=(W-imgW)/2;
     doc.setFillColor(238,241,246);doc.roundedRect(ix,y,imgW,imgH,6,6,"F");   // light panel so the dark render pops
     const timg=(window.THREE&&p.geo)?(renderThumb(p.geo,null,true)||p.thumb):p.thumb;   // force high-contrast dark render for the shop
     if(timg){try{doc.addImage(timg,"PNG",ix,y,imgW,imgH);}catch(e){}}
@@ -1556,7 +1586,7 @@ function buildQuotePDF(orderNo,opts){
   y=Math.max(py,my)+8;
   const engRowPdf=t.eng>0?[["","","Engineering services","Engineering / design services · "+money(RULES.engRate)+"/hr",t.engHours+" hr",money(RULES.engRate),money(t.eng),money(t.eng)]]:[];
   const partRows=parts.map((p,i)=>{const c=lineCalc(p);const ldf=lineFactor(c,t);const clr=p.dye?COLORS[partColor(p)].label:"White (Natural)";
-    const desc="SLS · Nylon 12 (PA12) · "+(p.dye?("Dyed "+clr):"White (Natural)")+(p.vs?(" · Vapor smoothed"+(c.fixed?"":(" (+"+money(vsAmount(p))+"/pc)"))):"")+(p.tumble?" · Tumbled":"")+(insertCount(p)?(" · "+insertCount(p)+" inserts"):"")+(tapCount(p)?(" · "+tapCount(p)+" tapped"):"")+(inspCount(p)?(" · "+inspCount(p)+"-pt inspection"):"")+(c.manual?" · quote pending":"")+(p.notes?(" · Note: "+p.notes):"");
+    const desc="SLS · Nylon 12 (PA12) · "+(p.dye?("Dyed "+clr):"White (Natural)")+(p.vs?" · Vapor smoothed":"")+(p.tumble?" · Tumbled":"")+(insertCount(p)?(" · "+insertCount(p)+" inserts"):"")+(tapCount(p)?(" · "+tapCount(p)+" tapped"):"")+(inspCount(p)?(" · "+inspCount(p)+"-pt inspection"):"")+(c.manual?" · quote pending":"")+(p.notes?(" · Note: "+p.notes):"");
     const listUnit=c.manual?"—":money(c.list), listLine=c.manual?"—":money(c.lineList), discUnit=c.manual?"quote pending":money(c.net*ldf);
     return ["","",p.name,desc,String(p.qty),listUnit,listLine,discUnit];});
   const rows=engRowPdf.concat(partRows); rows.forEach((r,i)=>r[0]=String(i+1));
@@ -1634,6 +1664,7 @@ function buildInventoryPDF(orderNo,opts){
   doc.setFont("helvetica","bold");doc.setFontSize(9);doc.text("DUE DATE",bx+12,baseline);
   doc.setFontSize(12);doc.text(due,bx+bw-12,baseline,{align:"right"});
   y=Math.max(py,byy+bh)+10;
+  if(isMedical()){ y=drawCertBanner(doc,M,y,CW,"MEDICAL ORDER",[178,34,52])+(certRequired()?4:10); }
   if(certRequired()){ y=drawCertBanner(doc,M,y,CW,"CoC REQUIRED — include certificate of conformance with shipment")+10; }
   const rows=parts.map((p,i)=>{const clr=p.dye?COLORS[partColor(p)].label:"White (Natural)";
     const L=["• SLS · Nylon 12 (PA12)","• Color: "+(p.dye?("Dyed "+clr):"White (Natural)")];
@@ -1665,7 +1696,7 @@ function buildInventoryPDF(orderNo,opts){
   {const on=orderNotesText();if(on.trim()){doc.setFont("helvetica","bold");doc.setFontSize(9);doc.setTextColor(INK[0],INK[1],INK[2]);doc.text("Order notes:",M,ny);doc.setFont("helvetica","normal");doc.setTextColor(GREY[0],GREY[1],GREY[2]);ny+=12;doc.text(on,M,ny,{maxWidth:CW});ny+=6;}}
   const ph=doc.internal.pageSize.getHeight();
   doc.setFontSize(8);doc.setTextColor(GREY[0],GREY[1],GREY[2]);doc.setFont("helvetica","normal");
-  doc.text("3DPX Additive Manufacturing  ·  Inventory list  ·  "+orderNo+"  ·  Due "+due+(certRequired()?"  ·  CoC REQUIRED":""),M,ph-24);
+  doc.text("3DPX Additive Manufacturing  ·  Inventory list  ·  "+orderNo+"  ·  Due "+due+(isMedical()?"  ·  MEDICAL":"")+(certRequired()?"  ·  CoC REQUIRED":""),M,ph-24);
   return doc;
 }
 async function uploadInventory(orderNo,opts){
@@ -2022,7 +2053,7 @@ async function startPayment(){
   btn.textContent="Starting checkout…"; dpxProgress("Starting secure checkout…");
   try{
     const r=await fetch(CHECKOUT_URL,{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({
+      body:JSON.stringify({medical:isMedical(),
         orderNo,
         parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),color:p.color,manual:!!p.manual})),
         name:v("cName"),company:v("cCo"),email:v("cEmail"),phone:v("cPhone"),
@@ -2101,7 +2132,7 @@ async function submitPO(approved){
   dpxProgress(approved?"Creating your order…":"Submitting your PO order…");
   try{
     const r=await fetch("/.netlify/functions/submit-po",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({
+      body:JSON.stringify({medical:isMedical(),
         orderNo, po, approved:!!approved,
         parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),color:p.color,manual:!!p.manual})),
         name:v("cName"),company:v("cCo"),email:v("cEmail"),phone:v("cPhone"),

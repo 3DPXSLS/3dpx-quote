@@ -25,6 +25,7 @@ const COL = {
   poType:      8601217236946820,
   notes:       438442912337796,
   dueDate:     5951129734408068,
+  medical:     5870780224432004,   // "Medical" checkbox (rep-marked in the quote tool)
 };
 
 // ---- pricing (keep in sync with create-checkout.mjs) ----
@@ -198,6 +199,7 @@ export default async (req) => {
   }
 
   const custNote = String(body.note || "").trim();
+  const medical = !!body.medical && body.source === "internal";   // rep-only designation
   const notes = [custNote, ...partNotes].filter(Boolean).join(" | ").slice(0, 495);
 
   // Safety net: never record an order for printable parts when nothing was actually uploaded.
@@ -234,6 +236,7 @@ export default async (req) => {
     { columnId: COL.shipAddr,    value: body.shipAddress || "" },
     { columnId: COL.poType,      value: "Standard", strict: false },
     { columnId: COL.notes,       value: notes },
+    ...(medical ? [{ columnId: COL.medical, value: true }] : []),
   ];
   cells.push(...shipCells(speed));
 
@@ -270,7 +273,7 @@ export default async (req) => {
       orderNo: webNo, type: approved ? "Approved" : "PO", source: body.source === "internal" ? "Internal" : "Web",
       company: body.company || body.name, contact: body.name, email: body.email, phone: body.phone,
       amount: price, pieces: totalParts, volume: totalVol, colors: colorVals.join(", "),
-      delivery: shipMethod, payment: payLabel, po, quoteId: body.quoteId, shipTo: body.shipAddress, notes,
+      delivery: shipMethod, payment: payLabel, po, quoteId: body.quoteId, shipTo: body.shipAddress, notes, medical,
       invoiceDue: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),  // Net 30 (PO + Approved)
       estShip: shipEstimate(parts, body.region, speed, body.zip),
     }),

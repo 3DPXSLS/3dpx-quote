@@ -27,7 +27,8 @@ const C = {
   invoiceDue: 5758808207167364,
   invStatus: 6660279534653316,
   estShip:  6207804560150404,   // shipping estimate the tool included in the order (0 for pickup/account)
-  receipt:  756396827905924,    // "Stripe Receipt #" — the number on the customer's Stripe email receipt
+  receipt:  756396827905924,
+  medical:  3657577799651204,   // "Medical" checkbox — rep-marked medical orders    // "Stripe Receipt #" — the number on the customer's Stripe email receipt
 };
 export const LOG_COLS = C;
 
@@ -90,6 +91,7 @@ export async function logOrder(o) {
     cell(C.shipTo, o.shipTo),
     cell(C.notes, o.notes),
     cell(C.invoiceDue, o.invoiceDue),
+    cell(C.medical, o.medical ? true : ""),
     cell(C.estShip, (o.estShip != null && o.estShip !== "") ? Number(o.estShip) : ""),
     cell(C.invStatus, /po|approved/i.test(o.type || "") ? "Not Invoiced" : "Paid"),  // card orders paid via Stripe; PO/approved await invoicing
     cell(C.logged, new Date().toISOString().slice(0, 10)),

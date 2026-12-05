@@ -29,6 +29,7 @@ const COL = {
   poType:      8601217236946820,
   notes:       438442912337796,
   dueDate:     5951129734408068,
+  medical:     5870780224432004,
 };
 
 export default async (req) => {
@@ -87,6 +88,7 @@ export default async (req) => {
     { columnId: COL.shipAddr,    value: m.shipping_address || "" },
     { columnId: COL.poType,      value: "Standard", strict: false },
     { columnId: COL.notes,       value: notesWithTax },
+    ...(m.medical === "yes" ? [{ columnId: COL.medical, value: true }] : []),
   ];
   cells.push(...shipCells(m.ship_speed));
 
@@ -127,7 +129,7 @@ export default async (req) => {
     company: m.company || m.customer_name, contact: m.customer_name, email: m.customer_email,
     phone: m.customer_phone, amount: price, tax: taxAmt, pieces: m.total_parts, volume: m.total_vol,
     colors: m.color, delivery: m.ship_method, payment: "Paid via Stripe", po: "",
-    quoteId: m.quote_id, shipTo: m.shipping_address, notes: m.notes,
+    quoteId: m.quote_id, shipTo: m.shipping_address, notes: m.notes, medical: m.medical === "yes",
     estShip: (m.est_ship != null && m.est_ship !== "") ? +m.est_ship : "",
   });
 
