@@ -1556,7 +1556,7 @@ function buildQuotePDF(orderNo,opts){
   y=Math.max(py,my)+8;
   const engRowPdf=t.eng>0?[["","","Engineering services","Engineering / design services · "+money(RULES.engRate)+"/hr",t.engHours+" hr",money(RULES.engRate),money(t.eng),money(t.eng)]]:[];
   const partRows=parts.map((p,i)=>{const c=lineCalc(p);const ldf=lineFactor(c,t);const clr=p.dye?COLORS[partColor(p)].label:"White (Natural)";
-    const desc="SLS · Nylon 12 (PA12) · "+(p.dye?("Dyed "+clr):"White (Natural)")+(p.vs?(" · Vapor smoothed (+"+money(vsAmount(p))+"/pc)"):"")+(p.tumble?" · Tumbled":"")+(insertCount(p)?(" · "+insertCount(p)+" inserts"):"")+(tapCount(p)?(" · "+tapCount(p)+" tapped"):"")+(inspCount(p)?(" · "+inspCount(p)+"-pt inspection"):"")+(c.manual?" · quote pending":"")+(p.notes?(" · Note: "+p.notes):"");
+    const desc="SLS · Nylon 12 (PA12) · "+(p.dye?("Dyed "+clr):"White (Natural)")+(p.vs?(" · Vapor smoothed"+(c.fixed?"":(" (+"+money(vsAmount(p))+"/pc)"))):"")+(p.tumble?" · Tumbled":"")+(insertCount(p)?(" · "+insertCount(p)+" inserts"):"")+(tapCount(p)?(" · "+tapCount(p)+" tapped"):"")+(inspCount(p)?(" · "+inspCount(p)+"-pt inspection"):"")+(c.manual?" · quote pending":"")+(p.notes?(" · Note: "+p.notes):"");
     const listUnit=c.manual?"—":money(c.list), listLine=c.manual?"—":money(c.lineList), discUnit=c.manual?"quote pending":money(c.net*ldf);
     return ["","",p.name,desc,String(p.qty),listUnit,listLine,discUnit];});
   const rows=engRowPdf.concat(partRows); rows.forEach((r,i)=>r[0]=String(i+1));
