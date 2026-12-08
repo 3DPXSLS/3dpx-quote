@@ -12,7 +12,8 @@ const RULES = { volRate0:0.65, volRate100:0.55, bboxRate0:0.04, bboxRate100:0.03
   packBaseLb:0.6, packPerPartLb:0.05, packFactor:2.0, dimDivisor:139,
   shipRegionMult:{us:1.0, camx:1.6, intl:2.5},
   zoneStep:0.09, zoneMultMin:0.80, zoneMultMax:1.35,
-  matCertFee:100, engRate:125 };
+  matCertFee:100, engRate:125,
+  medicalPct:0 };   // MEDICAL UPCHARGE % on the parts subtotal — KEEP IN SYNC with RULES.medicalPct in index.html
 // Dest ZIP first digit -> rough ground zone from Chicago (606). Keep in sync with the widget.
 const ZIP_ZONE = {'0':5,'1':5,'2':5,'3':4,'4':3,'5':4,'6':2,'7':5,'8':6,'9':7};
 function zoneMult(zip, region) {
@@ -70,7 +71,7 @@ function unitPrice(p) {
   if (inspCnt(p)) u += FINISH.inspFee * inspCnt(p);
   return u;
 }
-function orderTotal(parts, region, matCert, speed, zip, addl, promoPct, eng) {
+function orderTotal(parts, region, matCert, speed, zip, addl, promoPct, eng, medical) {
   // p.ov (rep per-unit override) → fixed line, excluded from all discounts.
   let discGross=0, postQty=0, fixedTot=0, hasNormal=false;
   for (const p of parts) {
@@ -86,10 +87,11 @@ function orderTotal(parts, region, matCert, speed, zip, addl, promoPct, eng) {
   const pp = Math.max(0, Math.min(100, promoPct||0));  // promo: STACKS on top (% off the already-discounted subtotal)
   if (pp>0 && hasNormal) after = after * (1 - pp/100);
   after += fixedTot;
+  const med = medical ? after * Math.max(0, +RULES.medicalPct || 0) / 100 : 0;   // medical documentation & handling
   const topUp = Math.max(0, RULES.orderMin - after);
   const shipping = shipEstimate(parts, region, speed, zip);
   const cert = matCert ? RULES.matCertFee : 0;
-  return after + topUp + shipping + cert + Math.max(0, +eng || 0);
+  return after + topUp + shipping + cert + Math.max(0, +eng || 0) + med;
 }
 // Estimated shipping charge (billable-weight model). 0 for pickup / free (carrier-account) methods.
 function shipEstimate(parts, region, speed, zip) {
@@ -123,6 +125,7 @@ export default async (req) => {
   let engHours = Math.max(0, +body.engHours || 0);
   let taxExempt = false;  // rep-only; only trusted from the saved quote blob, never from the client body
   let certWaive = false;  // rep-only; waives the material-cert fee (cert still provided)
+  let medicalQ = null;    // Medical (rep-set) — authoritative from the saved quote when there is one
   if (body.quoteId && /^Q-[A-Za-z0-9]{4,12}$/.test(body.quoteId)) {
     try {
       const { getStore } = await import("@netlify/blobs");
@@ -131,6 +134,7 @@ export default async (req) => {
       if (q && typeof q.engHours === "number") engHours = Math.max(0, q.engHours);
       if (q && typeof q.taxExempt === "boolean") taxExempt = q.taxExempt;
       if (q && typeof q.certWaive === "boolean") certWaive = q.certWaive;
+      if (q && typeof q.medical === "boolean") medicalQ = q.medical;
       if (q && Array.isArray(q.parts)) q.parts.forEach((qp, i) => { if (parts[i] && qp && +qp.override > 0) parts[i].ov = +qp.override; if (parts[i] && qp && +qp.vsPrice > 0) parts[i].vsp = +qp.vsPrice; });
     } catch (e) { /* keep fallback */ }
   }
@@ -145,7 +149,8 @@ export default async (req) => {
   if (needsManual) return json({ error: "This order includes an item that needs a manual quote — please use Submit PO or email sales@3dpx.com, and we'll send a payment link." }, 400);
 
   const promoPct = PROMO[String(body.promo||"").trim().toUpperCase()] || 0;
-  const amount = Math.round(orderTotal(parts, body.region, (!!body.matCert && !certWaive), speed, body.zip, addlDisc, promoPct, engHours*RULES.engRate) * 100);
+  const medical = medicalQ !== null ? medicalQ : (!!body.medical && body.source === "internal");   // rep-only designation
+  const amount = Math.round(orderTotal(parts, body.region, (!!body.matCert && !certWaive), speed, body.zip, addlDisc, promoPct, engHours*RULES.engRate, medical) * 100);
   if (amount < 50) return json({ error: "Order total too low." }, 400);
 
   const totalParts = parts.reduce((s,p)=>s+(Math.max(1,parseInt(p.qty)||1)),0);
@@ -242,7 +247,7 @@ export default async (req) => {
   f.append("metadata[material_cert]", body.matCert ? (certWaive ? "yes (fee waived)" : "yes") : "no");
   f.append("metadata[eng_hours]", String(engHours));
   f.append("metadata[tax_exempt]", taxExempt ? "yes" : "no");
-  if (body.medical && body.source === "internal") f.append("metadata[medical]", "yes");   // rep-only designation
+  if (medical) f.append("metadata[medical]", "yes");   // rep-only designation (from the saved quote, or the internal tool)
   f.append("metadata[est_ship]", String(shipEstimate(parts, body.region, speed, body.zip)));  // logged to Est. Shipping by the webhook
   f.append("metadata[total_parts]", String(totalParts));
   f.append("metadata[total_vol]", String(totalVol));

@@ -36,7 +36,8 @@ const RULES = { volRate0:0.65, volRate100:0.55, bboxRate0:0.04, bboxRate100:0.03
   packBaseLb:0.6, packPerPartLb:0.05, packFactor:2.0, dimDivisor:139,
   shipRegionMult:{us:1.0, camx:1.6, intl:2.5},
   zoneStep:0.09, zoneMultMin:0.80, zoneMultMax:1.35,
-  matCertFee:100, engRate:125 };
+  matCertFee:100, engRate:125,
+  medicalPct:0 };   // MEDICAL UPCHARGE % on the parts subtotal — KEEP IN SYNC with RULES.medicalPct in index.html
 const ZIP_ZONE = {'0':5,'1':5,'2':5,'3':4,'4':3,'5':4,'6':2,'7':5,'8':6,'9':7};
 function zoneMult(zip, region) {
   if (region && region !== "us") return 1;
@@ -91,7 +92,7 @@ function unitPrice(p) {
   if (inspCnt(p)) u += FINISH.inspFee * inspCnt(p);
   return u;
 }
-function orderTotal(parts, region, matCert, speed, zip, addl, promoPct, eng) {
+function orderTotal(parts, region, matCert, speed, zip, addl, promoPct, eng, medical) {
   // p.ov (rep per-unit override) → fixed line, excluded from all discounts.
   let discGross=0, postQty=0, fixedTot=0, hasNormal=false;
   for (const p of parts) {
@@ -107,10 +108,11 @@ function orderTotal(parts, region, matCert, speed, zip, addl, promoPct, eng) {
   const pp = Math.max(0, Math.min(100, promoPct||0));  // promo: STACKS on top (% off the already-discounted subtotal)
   if (pp>0 && hasNormal) after = after * (1 - pp/100);
   after += fixedTot;
+  const med = medical ? after * Math.max(0, +RULES.medicalPct || 0) / 100 : 0;   // medical documentation & handling
   const topUp = Math.max(0, RULES.orderMin - after);
   const shipping = shipEstimate(parts, region, speed, zip);
   const cert = matCert ? RULES.matCertFee : 0;
-  return Math.round((after + topUp + shipping + cert + Math.max(0, +eng || 0))*100)/100;
+  return Math.round((after + topUp + shipping + cert + Math.max(0, +eng || 0) + med)*100)/100;
 }
 // Estimated shipping charge (billable-weight model). 0 for pickup / free (carrier-account) methods.
 function shipEstimate(parts, region, speed, zip) {
@@ -147,8 +149,9 @@ export default async (req) => {
   let engHours = Math.max(0, +body.engHours || 0);
   let certWaive = false;  // rep-only; waives the material-cert fee (authoritative from the saved quote)
   let taxExemptQ = !!body.taxExempt;
+  let medicalQ = null;    // Medical (rep-set) — authoritative from the saved quote when there is one
   if (body.quoteId && /^Q-[A-Za-z0-9]{4,12}$/.test(body.quoteId)) {
-    try { const { getStore } = await import("@netlify/blobs"); const q = await getStore("orders").get("Q-QUOTES/" + body.quoteId + ".json", { type: "json" }); if (q && typeof q.addlDisc === "number") addlDisc = Math.max(0, q.addlDisc); if (q && typeof q.engHours === "number") engHours = Math.max(0, q.engHours); if (q && typeof q.certWaive === "boolean") certWaive = q.certWaive; if (q && typeof q.taxExempt === "boolean") taxExemptQ = q.taxExempt; if (q && Array.isArray(q.parts)) q.parts.forEach((qp, i) => { if (parts[i] && qp && +qp.override > 0) parts[i].ov = +qp.override; if (parts[i] && qp && +qp.vsPrice > 0) parts[i].vsp = +qp.vsPrice; }); } catch (e) {}
+    try { const { getStore } = await import("@netlify/blobs"); const q = await getStore("orders").get("Q-QUOTES/" + body.quoteId + ".json", { type: "json" }); if (q && typeof q.addlDisc === "number") addlDisc = Math.max(0, q.addlDisc); if (q && typeof q.engHours === "number") engHours = Math.max(0, q.engHours); if (q && typeof q.certWaive === "boolean") certWaive = q.certWaive; if (q && typeof q.taxExempt === "boolean") taxExemptQ = q.taxExempt; if (q && typeof q.medical === "boolean") medicalQ = q.medical; if (q && Array.isArray(q.parts)) q.parts.forEach((qp, i) => { if (parts[i] && qp && +qp.override > 0) parts[i].ov = +qp.override; if (parts[i] && qp && +qp.vsPrice > 0) parts[i].vsp = +qp.vsPrice; }); } catch (e) {}
   }
   if (!parts.length && !(engHours > 0)) return json({ error: "No parts or engineering services in order." }, 400);
   // A manual-quote item has no price, so ordering one online would under-bill the job and force a
@@ -157,7 +160,8 @@ export default async (req) => {
     return json({ error: "Some items still need a manual quote and can't be ordered online yet. Please email sales@3dpx.com and we'll price them and send you a payment link." }, 409);
   }
   const promoPct = PROMO[String(body.promo||"").trim().toUpperCase()] || 0;
-  const price = orderTotal(parts, body.region, (!!body.matCert && !certWaive), speed, body.zip, addlDisc, promoPct, engHours*RULES.engRate);
+  const medical = medicalQ !== null ? medicalQ : (!!body.medical && body.source === "internal");   // rep-only designation
+  const price = orderTotal(parts, body.region, (!!body.matCert && !certWaive), speed, body.zip, addlDisc, promoPct, engHours*RULES.engRate, medical);
   const totalParts = parts.reduce((s,p)=>s+(Math.max(1,parseInt(p.qty)||1)),0);
   const totalVol   = Math.round(parts.reduce((s,p)=>s+(p.vol||0)*(Math.max(1,parseInt(p.qty)||1)),0)*100)/100;
   const dyeAny   = parts.some(p=>p.dye);
@@ -199,7 +203,6 @@ export default async (req) => {
   }
 
   const custNote = String(body.note || "").trim();
-  const medical = !!body.medical && body.source === "internal";   // rep-only designation
   const notes = [custNote, ...partNotes].filter(Boolean).join(" | ").slice(0, 495);
 
   // Safety net: never record an order for printable parts when nothing was actually uploaded.

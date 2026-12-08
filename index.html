@@ -409,6 +409,11 @@ const RULES = {
   // US distance: dest ZIP first digit → approx carrier zone from Chicago (606); mult = 1 + (zone-4)*zoneStep.
   zoneStep:0.09, zoneMultMin:0.80, zoneMultMax:1.35,
   matCertFee:100,  // flat order-level material-certification add-on
+  // MEDICAL UPCHARGE — % added to the parts subtotal (after discounts, incl. overridden lines) when a rep marks
+  // the order Medical. 0 = no charge (flag only). KEEP IN SYNC with submit-po.mjs + create-checkout.mjs.
+  medicalPct:0,
+  // How the medical charge appears to the customer: "line" = its own line ("Medical documentation & handling").
+  medicalShow:"line",
   engRate:125     // engineering services $/hour (rep-only order-level line)
 };
 /* Dest ZIP first digit → rough ground zone from Chicago, IL (606). Edit if your carrier chart differs. */
@@ -575,9 +580,11 @@ function orderTotals(){
   const engHours=Math.max(0,ENG_HOURS||0);
   const eng=engHours*RULES.engRate;                 // engineering services: flat labor, not discounted
   const totalVol=parts.reduce((s,p)=>s+(p.vol||0)*(p.qty||0),0);
+  const medPct=isMedical()?Math.max(0,+RULES.medicalPct||0):0;
+  const med=parts.length?afterDisc*medPct/100:0;       // medical documentation & handling upcharge
   const perCc=totalVol>0?afterDisc/totalVol:0;
   return {gross, qtyDisc:qtyDiscShown, valPct:valPctShown, valDisc:valDiscShown, addlDisc:addlApplied, addlPct, promoApplied, promoPct:promoApplied?promoPct:0, promoDisc, promoCode:promoApplied?PROMO_CODE:"", afterDisc, topUp,
-          shipping, billableLb, zone, matCert, matCertWaived, engHours, eng, speed, pickup, account, perCc, totalVol, total:afterDisc+topUp+shipping+matCert+eng, saved:gross-afterDisc};
+          shipping, billableLb, zone, matCert, matCertWaived, engHours, eng, speed, pickup, account, perCc, totalVol, med, medPct, total:afterDisc+topUp+shipping+matCert+eng+med, saved:gross-afterDisc};
 }
 function regionLabel(){const r=(document.getElementById("sRegion")||{}).value;return r==="intl"?"International":r==="camx"?"Canada / Mexico":"United States";}
 /* ============================ <<< END PRICING ENGINE >>> ============================ */
@@ -673,7 +680,7 @@ function geoToSTL(pos){
 let parts=[], pid=0;
 const MAX_UPLOAD=75*1024*1024, MAX_UPLOAD_MB=75;  // 75 MB ceiling; big files upload in chunks (below) to bypass Netlify's ~4.5MB function-body cap. Server FINAL_MAX in upload-stl.mjs must stay >= this.
 const UPLOAD_CHUNK=3.5*1024*1024;                  // per-request chunk size, safely under the Netlify function body limit
-function oversized(p){return !!(p&&p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD);}
+function oversized(p){return !!(p&&((p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD)||(!p.fileBuf&&p.tooBig)));}   // tooBig = remembered from the saved quote
 function fileMB(buf){return (buf.byteLength/1048576).toFixed(1);}
 function oversize(p){const d=[p.x,p.y,p.z].sort((a,b)=>a-b),b=[BED.x,BED.y,BED.z].sort((a,b)=>a-b);
   return d[0]>b[0]||d[1]>b[1]||d[2]>b[2];}
@@ -1149,6 +1156,7 @@ function render(){
   else lines+=`<div class="oline"><span>Est. shipping · ${SHIP_SPEEDS[t.speed].label}${t.billableLb>0?` · ~${t.billableLb.toFixed(1)} lb`:""}${t.zone?` · zone ${t.zone}`:""}</span><b>${t.shipping>0?money(t.shipping):"quoted separately"}</b></div>`;
   lines+=`<div class="oline"><span>Sales tax</span><b>${TAX_EXEMPT?'<span style="color:#1e7d52">$0.00 · tax exempt</span>':'calculated at checkout'}</b></div>`;
   lines+=REP_DUE?`<div class="oline"><span>⏱ Due date</span><b>${new Date(REP_DUE+"T00:00:00").toLocaleDateString("en-US")}</b></div>`:`<div class="oline"><span>⏱ Est. lead time</span><b>${orderLeadDays()} business days</b></div>`;
+  if(t.med>0) lines+=`<div class="oline"><span>Medical documentation &amp; handling</span><b>${money(t.med)}</b></div>`;
   if(t.matCert>0) lines+=`<div class="oline"><span>Material certification</span><b>${money(t.matCert)}</b></div>`;
   else if(t.matCertWaived) lines+=`<div class="oline save"><span>Material certification</span><b>Included — fee waived</b></div>`;
   const hasUnpriced=parts.some(p=>p.manual&&!(p.override>0));
@@ -1270,6 +1278,7 @@ function buildQuoteDoc(qn){
       ${t.topUp>0?`<div style="display:flex;justify-content:space-between;padding:3px 0"><span>Order minimum top-up</span><span>${money(t.topUp)}</span></div>`:""}
       <div style="display:flex;justify-content:space-between;padding:3px 0;color:#42506b"><span>${shipRowLabel}</span><span>${shipRowVal}</span></div>
       <div style="display:flex;justify-content:space-between;padding:3px 0;color:#42506b"><span>Sales tax</span><span>${TAX_EXEMPT?"$0.00 (tax exempt)":"calculated at checkout"}</span></div>
+      ${t.med>0?`<div style="display:flex;justify-content:space-between;padding:3px 0"><span>Medical documentation &amp; handling</span><span>${money(t.med)}</span></div>`:""}
       ${t.matCert>0?`<div style="display:flex;justify-content:space-between;padding:3px 0"><span>Material certification</span><span>${money(t.matCert)}</span></div>`:(t.matCertWaived?`<div style="display:flex;justify-content:space-between;padding:3px 0;color:#1e9e6a"><span>Material certification</span><span>Included (fee waived)</span></div>`:"")}
       ${t.eng>0?`<div style="display:flex;justify-content:space-between;padding:3px 0"><span>Engineering services (${t.engHours} hr @ ${money(RULES.engRate)}/hr)</span><span>${money(t.eng)}</span></div>`:""}
       ${t.saved>0.005?`<div style="display:flex;justify-content:space-between;padding:5px 0 3px;color:#1e9e6a;font-weight:700;border-top:1px solid #eef2f8;margin-top:3px"><span>You save</span><span>${money(t.saved)} (${Math.round(t.saved/t.gross*100)}%)</span></div>`:""}
@@ -1388,6 +1397,7 @@ document.getElementById("sZip").addEventListener("input",render);
 document.getElementById("sCarrier").addEventListener("change",render);
 document.getElementById("sAcct").addEventListener("input",render);
 document.getElementById("matCert").addEventListener("change",render);
+{const _rm=document.getElementById("repMedical"); if(_rm) _rm.addEventListener("change",render);}
 function applyPromoInput(){const el=document.getElementById("promoCode");const raw=(el?el.value:"")||"";const r=resolvePromo(raw);PROMO_CODE=r.pct>0?r.code:"";PROMO_PCT=r.pct;
   const msg=document.getElementById("promoMsg");
   if(msg){ if(!raw.trim()){msg.textContent="";} else if(r.pct>0){msg.innerHTML=`<span style="color:#1e7d52">✓ ${r.pct}% off applied — stacks with your other discounts</span>`;} else {msg.innerHTML=`<span style="color:#c0392b">Code not recognized</span>`;} }
@@ -1441,7 +1451,8 @@ function estDueDate(days){const r=new Date();let a=0;while(a<days){r.setDate(r.g
 function certRequired(){ const t=orderTotals(); return !!(t.matCert>0||t.matCertWaived); }
 /* Rep-only "Medical" designation: ticks SLS Jobs "Medical" + the Web Orders Log, and puts a MEDICAL banner
    on the traveler and inventory list. Never on customer-facing documents (quote, packing slip). */
-function isMedical(){ return isInternalView() && !!(document.getElementById("repMedical")||{}).checked; }
+var MED_Q=false;   // the loaded saved quote is Medical (rep-set) — so a customer opening the link sees the same price
+function isMedical(){ return isInternalView() ? !!(document.getElementById("repMedical")||{}).checked : !!MED_Q; }
 function drawCertBanner(doc,x,y,w,text,rgb){
   rgb=rgb||[242,106,33]; doc.setFillColor(rgb[0],rgb[1],rgb[2]); doc.roundedRect(x,y,w,20,4,4,"F");
   doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(10.5);
@@ -1613,6 +1624,7 @@ function buildQuotePDF(orderNo,opts){
   const shipVal=t.pickup?"Free (pickup)":(t.account?"Billed to your account":(t.shipping>0?money(t.shipping):"quoted separately"));
   rowsT.push(["Est. shipping ("+(t.pickup?"pickup":t.account?"your account":SHIP_SPEEDS[t.speed].label)+")",shipVal]);
   rowsT.push(["Sales tax",TAX_EXEMPT?"$0.00 (tax exempt)":"calculated at checkout"]);
+  if(t.med>0)rowsT.push(["Medical documentation & handling",money(t.med)]);
   if(t.matCert>0)rowsT.push(["Material certification",money(t.matCert)]);
   else if(t.matCertWaived)rowsT.push(["Material certification","Included (fee waived)"]);
   if(t.eng>0)rowsT.push(["Engineering services ("+t.engHours+" hr @ "+money(RULES.engRate)+"/hr)",money(t.eng)]);
@@ -1740,6 +1752,7 @@ function buildAccountingPDF(orderNo,opts){
   const rowsT=[];
   rowsT.push(["Subtotal",money(t.gross-t.saved)]);
   if(t.topUp>0)rowsT.push(["Order minimum top-up",money(t.topUp)]);
+  if(t.med>0)rowsT.push(["Medical documentation & handling",money(t.med)]);
   if(t.matCert>0)rowsT.push(["Material certification",money(t.matCert)]);
   else if(t.matCertWaived)rowsT.push(["Material certification","Included (fee waived)"]);
   const shipVal=t.pickup?"Free (pickup)":(t.account?"Billed to carrier account":(t.shipping>0?money(t.shipping):"Quoted separately"));
@@ -1831,7 +1844,7 @@ async function prepareReorder(){
   try{
     const r=await fetch("/.netlify/functions/account-reorder",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({a:ACCOUNT_A, from:REORDER_FROM, total:orderTotals().total,
-        parts:parts.map(p=>({src:Number.isInteger(p.src)?p.src:null, replaced:!!p.replaced, name:p.name, file:p.fileName||"",
+        parts:parts.map(p=>({src:Number.isInteger(p.src)?p.src:null, replaced:!!p.replaced, name:p.name, file:p.fileName||"",tooBig:!!(p.tooBig||(p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD)),
           x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,tumble:!!p.tumble,
           inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,
           notes:String(p.notes||"").slice(0,600),manual:!!p.manual,
@@ -1916,7 +1929,7 @@ async function verifyOrderFiles(orderNo){
   for(const p of parts){
     const label=p.fileName||p.name, file=p.fileName||(p.name+".stl");
     if(set&&set.has(norm(file))) continue;                                   // it's on the server — good
-    if(p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD){res.oversize.push(label);continue;}  // too big to upload: email it
+    if(oversized(p)){res.oversize.push(label);continue;}  // too big to upload (now, or when it was quoted): email it
     res.missing.push(label+(set?(p.fileBuf?" — upload didn't complete":" — no file attached"):" — couldn't confirm the upload"));
   }
   return res;
@@ -1928,6 +1941,13 @@ function blockForFiles(r){
     +"\n\nYour order is still being placed. Please email "+(r.oversize.length>1?"them":"it")+" to sales@3dpx.com with your order number.");
   if(!r.missing.length) return false;
   if(FILES_OVERRIDE) return false;                 // rep chose to proceed; recorded in the order notes
+  if(isInternalView()){                             // reps: confirm right here — files arriving by email/Dropbox
+    if(confirm("⚠ "+r.missing.length+" part file"+(r.missing.length>1?"s are":" is")+" missing:\n\n• "+r.missing.join("\n• ")
+      +"\n\nOK = place the order anyway (files coming separately — noted on the order)\nCancel = go back and add the file")){
+      FILES_OVERRIDE=true; const fov=document.getElementById("fileOverride"); if(fov) fov.checked=true; return false;
+    }
+    return true;
+  }
   alert("Order not placed — "+r.missing.length+" part file"+(r.missing.length>1?"s are":" is")+" missing:\n\n• "+r.missing.join("\n• ")
     +"\n\nEvery part needs its file uploaded before the order can go through, so production has something to print."
     +"\n\nPlease re-add "+(r.missing.length>1?"these files":"this file")+" and try again, or email sales@3dpx.com and we'll help.");
@@ -1974,8 +1994,8 @@ async function ensureQuoteSaved(){
   const qid0=LOADED_QUOTE_ID||("Q-"+Math.random().toString(36).slice(2,8).toUpperCase());
   try{
     const r=await fetch("/.netlify/functions/save-quote",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({token:INTERNAL?INTERNAL_TOKEN:undefined,id:qid0,auto:true,
-        parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),drawingName:p.drawingName||"",file:p.fileName||"",thumb:"",override:(p.override!=null&&+p.override>0)?+p.override:null,manual:!!p.manual})),
+      body:JSON.stringify({medical:isMedical(),token:INTERNAL?INTERNAL_TOKEN:undefined,id:qid0,auto:true,
+        parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),drawingName:p.drawingName||"",file:p.fileName||"",tooBig:!!(p.tooBig||(p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD)),thumb:"",override:(p.override!=null&&+p.override>0)?+p.override:null,manual:!!p.manual})),
         region:(document.getElementById("sRegion")||{}).value||"us",zip:v("sZip"),shipSpeed:shipSpeed(),
         matCert:document.getElementById("matCert").checked,addlDisc:ADDL_DISC,engHours:ENG_HOURS,promo:PROMO_CODE,taxExempt:TAX_EXEMPT,certWaive:CERT_WAIVED,note:orderNotesText(),dueDate:REP_DUE||"",leadDays:REP_LEAD||0,total:orderTotals().total,origin:location.origin,source:INTERNAL?"internal":"web",name:v("cName"),company:v("cCo"),email:v("cEmail"),phone:v("cPhone")})});
     const d=await r.json().catch(()=>({}));
@@ -2201,7 +2221,11 @@ render();
 /* ---- Internal rep mode + shareable customer quote link ---- */
 const _URLP=new URLSearchParams(location.search);
 const INTERNAL=_URLP.has("internal");
-const INTERNAL_TOKEN=_URLP.get("internal")||"1";
+/* ONE internal link: https://3dpx-quote.netlify.app/?internal=1 for everyone. The staff code (needed only for
+   customer data, e.g. Find customer) is asked for ONCE per browser and remembered here; opening the old staff
+   link (?internal=<code>) also stores it. */
+let INTERNAL_TOKEN=(function(){ const u=_URLP.get("internal")||"";
+  try{ if(u&&u!=="1"){ localStorage.setItem("dpxStaffCode",u); return u; } return localStorage.getItem("dpxStaffCode")||"1"; }catch(e){ return u||"1"; } })();
 /* ---- Quote file upload (shared by the rep save and the customer save) ----
    Returns a list of files that did NOT make it to the server, so the caller can say so.
    This used to skip oversized files and swallow upload errors silently: the quote saved,
@@ -2246,8 +2270,8 @@ async function saveQuote(){
   try{ const qd=buildQuotePDF(id,{}); if(qd) await putFile(id,"quote","quote-"+id+".pdf",qd.output("arraybuffer")); }catch(e){}   // attach the quote PDF to the quote's Smartsheet row too
   try{
     const r=await fetch("/.netlify/functions/save-quote",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({token:INTERNAL_TOKEN,id,
-        parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),drawingName:p.drawingName||"",file:p.fileName||"",thumb:p.thumb||"",override:(p.override!=null&&+p.override>0)?+p.override:null,manual:!!p.manual})),
+      body:JSON.stringify({medical:isMedical(),token:INTERNAL_TOKEN,id,
+        parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),drawingName:p.drawingName||"",file:p.fileName||"",tooBig:!!(p.tooBig||(p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD)),thumb:p.thumb||"",override:(p.override!=null&&+p.override>0)?+p.override:null,manual:!!p.manual})),
         region:(document.getElementById("sRegion")||{}).value||"us",zip:v("sZip"),shipSpeed:shipSpeed(),
         matCert:document.getElementById("matCert").checked,addlDisc:ADDL_DISC,engHours:ENG_HOURS,promo:PROMO_CODE,taxExempt:TAX_EXEMPT,certWaive:CERT_WAIVED,note:orderNotesText(),dueDate:REP_DUE||"",leadDays:REP_LEAD||0,total:orderTotals().total,origin:location.origin,source:INTERNAL?"internal":"web",name:v("cName"),company:v("cCo"),email:v("cEmail"),phone:v("cPhone")})});
     const data=await r.json().catch(()=>({}));
@@ -2291,8 +2315,8 @@ async function customerSaveQuote(){
   try{ const qd=buildQuotePDF(id,{}); if(qd) await putFile(id,"quote","quote-"+id+".pdf",qd.output("arraybuffer")); }catch(e){}   // attach the quote PDF to the quote's Smartsheet row too
   try{
     const r=await fetch("/.netlify/functions/save-quote",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({id,
-        parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),drawingName:p.drawingName||"",file:p.fileName||"",thumb:p.thumb||"",manual:!!p.manual})),
+      body:JSON.stringify({medical:isMedical(),id,
+        parts:parts.map(p=>({name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color,dye:p.dye,vs:p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:+p.insertQty||1,tapped:!!p.tapped,tapQty:+p.tapQty||1,inspect:!!p.inspect,inspQty:+p.inspQty||1,notes:String(p.notes||"").slice(0,600),drawingName:p.drawingName||"",file:p.fileName||"",tooBig:!!(p.tooBig||(p.fileBuf&&p.fileBuf.byteLength>MAX_UPLOAD)),thumb:p.thumb||"",manual:!!p.manual})),
         region:(document.getElementById("sRegion")||{}).value||"us",zip:v("sZip"),shipSpeed:shipSpeed(),
         matCert:document.getElementById("matCert").checked,promo:PROMO_CODE,note:orderNotesText(),total:orderTotals().total,origin:location.origin,source:"web",name:v("cName"),company:v("cCo"),email:email,phone:v("cPhone")})});
     const data=await r.json().catch(()=>({}));
@@ -2321,10 +2345,11 @@ async function loadQuote(id){
     set("orderNotes",q.note);
     set("sRegion",q.region);set("sZip",q.zip);set("sSpeed",q.shipSpeed);
     if(document.getElementById("matCert"))document.getElementById("matCert").checked=!!q.matCert;
+    MED_Q=!!q.medical; if(document.getElementById("repMedical"))document.getElementById("repMedical").checked=!!q.medical;
     {const eh=document.getElementById("engHours");if(eh)eh.value=ENG_HOURS>0?ENG_HOURS:"";}
     parts.length=0;
     if(REORDER) REORDER_FROM=q.id;
-    (q.parts||[]).forEach((p,qi)=>{parts.push({id:++pid,src:qi,name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color||"natural",dye:!!p.dye,vs:!!p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:Math.max(1,+p.insertQty||1),tapped:!!p.tapped,tapQty:Math.max(1,+p.tapQty||1),inspect:!!p.inspect,inspQty:Math.max(1,+p.inspQty||1),notes:p.notes||"",drawingName:p.drawingName||"",fileName:p.file||"",override:(p.override!=null&&+p.override>0)?+p.override:null,manual:!!p.manual,geo:null,area:0,thumb:p.thumb||null,fileBuf:null});});
+    (q.parts||[]).forEach((p,qi)=>{parts.push({id:++pid,src:qi,name:p.name,x:p.x,y:p.y,z:p.z,vol:p.vol,qty:p.qty,color:p.color||"natural",dye:!!p.dye,vs:!!p.vs,vsPrice:(+p.vsPrice>0)?+p.vsPrice:null,tumble:!!p.tumble,inserts:!!p.inserts,insertQty:Math.max(1,+p.insertQty||1),tapped:!!p.tapped,tapQty:Math.max(1,+p.tapQty||1),inspect:!!p.inspect,inspQty:Math.max(1,+p.inspQty||1),notes:p.notes||"",drawingName:p.drawingName||"",fileName:p.file||"",tooBig:!!p.tooBig,override:(p.override!=null&&+p.override>0)?+p.override:null,manual:!!p.manual,geo:null,area:0,thumb:p.thumb||null,fileBuf:null});});
     toggleShip();render();
     if(REORDER) await resolveReorderFiles(q.id);
     const b=document.getElementById("payBanner");
@@ -2372,7 +2397,10 @@ if(INTERNAL){
       last=q; box.style.display="block"; box.innerHTML='<div style="padding:10px 12px;font-size:13px;color:#5a6678">Searching…</div>';
       let d={}; try{ const r=await fetch("/.netlify/functions/customer-lookup?k="+encodeURIComponent(INTERNAL_TOKEN)+"&q="+encodeURIComponent(q)); d=await r.json().catch(()=>({})); if(r.status===403) d={error:"staff"}; }catch(e){ d={error:"net"}; }
       if(q!==last) return;   // a newer search is already running
-      if(d.error==="staff"){ box.innerHTML='<div style="padding:10px 12px;font-size:13px;color:#a32d2d">Customer search needs the staff link — ask Chris for it.</div>'; return; }
+      if(d.error==="staff"){
+        const code=(prompt("Customer search needs the staff code (asked once on this computer). Enter it:")||"").trim();
+        if(code){ INTERNAL_TOKEN=code; try{localStorage.setItem("dpxStaffCode",code);}catch(e){} last=""; return search(q); }
+        box.innerHTML='<div style="padding:10px 12px;font-size:13px;color:#a32d2d">Customer search needs the staff code — ask Chris for it.</div>'; return; }
       if(d.error){ box.innerHTML='<div style="padding:10px 12px;font-size:13px;color:#a32d2d">Search isn\'t available right now.</div>'; return; }
       results=d.results||[];
       if(!results.length){ box.innerHTML='<div style="padding:10px 12px;font-size:13px;color:#5a6678">No past customers match “'+esc(q)+'”.</div>'; return; }

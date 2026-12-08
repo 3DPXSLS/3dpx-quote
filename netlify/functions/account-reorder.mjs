@@ -59,6 +59,7 @@ export default async (req) => {
       notes: String(c.notes || "").slice(0, 600),
       drawingName: src ? (src.drawingName || "") : "",
       file: String((fresh ? c.file : src.file) || "").slice(0, 160),
+      tooBig: fresh ? !!c.tooBig : !!src.tooBig,
       thumb: fresh ? ((c.thumb && String(c.thumb).startsWith("data:image")) ? String(c.thumb).slice(0, 400000) : "") : (src.thumb || ""),
       // rep pricing stays with the line ONLY while it's the same geometry
       override: (!fresh && +src.override > 0) ? +src.override : null,

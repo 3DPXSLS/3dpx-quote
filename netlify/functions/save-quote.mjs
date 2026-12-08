@@ -53,6 +53,7 @@ export default async (req) => {
       notes: String(p.notes || "").slice(0, 600),
       drawingName: p.drawingName ? String(p.drawingName).slice(0,120) : "",
       file: p.file ? String(p.file).slice(0,160) : "",
+      tooBig: !!p.tooBig,   // file was over the upload limit when quoted — it comes by email, never "missing"
       // Never WIPE a stored thumbnail. The silent auto-save at order time sends thumb:"" to keep the
       // payload small; without this, re-saving an existing quote would blank its previews and the
       // traveler/quote PDFs would lose their part images (STEP parts can't be re-rendered on reload).
@@ -71,6 +72,7 @@ export default async (req) => {
     engHours: authed ? Math.max(0, +body.engHours || 0) : 0,        // rep-only engineering-services hours @ $124/hr
     taxExempt: authed ? !!body.taxExempt : false,                   // rep-only; a web customer can never mark themselves tax exempt
     certWaive: authed ? !!body.certWaive : false,                   // rep-only; waives the $100 material-cert fee
+    medical: authed ? !!body.medical : false,                       // rep-only Medical designation (+ medical upcharge)
     promo: String(body.promo || "").trim().toUpperCase().slice(0,24),
     dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(body.dueDate || "")) ? body.dueDate : "",
     // rep-only custom lead time in business days (1–120); counted from the day the order is placed
